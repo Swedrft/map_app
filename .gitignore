@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+
+# Environment variables & secrets (NEVER commit!)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Unused heavy 3D source formats (only .glb/.gltf are used by the web app)
+public/models/**/*.fbx
+public/models/**/*.blend
+public/models/**/*.obj
+public/models/**/*.mtl
+public/models/**/*.zip
+public/models/**/*.bak

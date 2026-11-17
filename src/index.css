@@ -1,0 +1,101 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-void: #000000;
+  --color-deep-ink: #000d10;
+  --color-pure-white: #ffffff;
+  --color-cool-ash: #8e8e95;
+  --color-ash-gray: #9a9a9a;
+  --color-silver-mist: #bdbdbd;
+  --color-pebble: #d5d3d4;
+  --color-midnight-hull: #0f0f1c;
+  --color-charcoal-deck: #151623;
+  --color-clay-ember: #bc7155;
+  --color-electric-iris: #8052ff;
+  --color-saffron-spark: #ffb829;
+  --color-deep-verdant: #15846e;
+}
+
+@layer base {
+  html, body, #root {
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #000000;
+    color: #ffffff;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Custom Minimalist Scrollbar for Hyer × Dala Editorial Panels */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(213, 211, 212, 0.24);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ffb829;
+}
+
+/* Hide horizontal scrollbar on pill bar while keeping scroll functionality */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Mapbox attribution & controls overrides */
+.mapboxgl-ctrl-bottom-left,
+.mapboxgl-ctrl-bottom-right {
+  opacity: 0.35;
+  transition: opacity 0.2s ease;
+  bottom: 64px !important;
+}
+
+.mapboxgl-ctrl-bottom-left:hover,
+.mapboxgl-ctrl-bottom-right:hover {
+  opacity: 0.85;
+}
+
+.mapboxgl-ctrl-attrib {
+  background-color: rgba(0, 13, 16, 0.78) !important;
+  color: #8e8e95 !important;
+  border-radius: 9999px !important;
+  border: 1px solid rgba(213, 211, 212, 0.14) !important;
+  font-size: 10px !important;
+  padding: 2px 10px !important;
+}
+
+.mapboxgl-ctrl-attrib a {
+  color: #ffb829 !important;
+}
+
+/* Landmark 3D floating editorial pill badges */
+.landmark-marker-badge {
+  pointer-events: auto;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+.landmark-marker-badge:hover {
+  z-index: 60 !important;
+}
