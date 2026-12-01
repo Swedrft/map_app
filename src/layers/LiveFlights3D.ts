@@ -1,6 +1,11 @@
 import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
+import {
   buildGreatCircleTrajectory,
   fetchGlobalFlights,
   FlightRecord,
@@ -371,12 +376,7 @@ export class LiveFlights3DManager {
         type: 'custom',
         renderingMode: '3d',
         onAdd: (map, gl) => {
-          this.renderer = new THREE.WebGLRenderer({
-            canvas: map.getCanvas(),
-            context: gl,
-            antialias: true,
-          });
-          this.renderer.autoClear = false;
+          this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
         },
         render: (
           gl: WebGLRenderingContext,
@@ -1056,7 +1056,7 @@ export class LiveFlights3DManager {
 
     gl2.bindVertexArray?.(prevVao);
 
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   private findClosestFlightAtPoint(point: mapboxgl.Point, lngLat: mapboxgl.LngLat): FlightRecord | null {
@@ -1301,7 +1301,7 @@ export class LiveFlights3DManager {
     this.jetSelectedTexture?.dispose();
     disposeThreeObjectTree(this.glbScene);
     this.glbSlots = [];
-    this.renderer?.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
     this.renderer = null;
 
     try {

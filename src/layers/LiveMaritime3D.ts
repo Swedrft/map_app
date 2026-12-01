@@ -1,6 +1,11 @@
 import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
+import {
   MaritimeVessel,
   getInitialMaritimeFleet,
   advanceMaritimeFleet,
@@ -204,12 +209,7 @@ export class LiveMaritime3DLayer {
         type: 'custom',
         renderingMode: '3d',
         onAdd: (map, gl) => {
-          this.renderer = new THREE.WebGLRenderer({
-            canvas: map.getCanvas(),
-            context: gl,
-            antialias: true,
-          });
-          this.renderer.autoClear = false;
+          this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
         },
         render: (
           gl: WebGLRenderingContext,
@@ -754,7 +754,7 @@ export class LiveMaritime3DLayer {
     this.renderer.render(this.scene, this.camera);
     gl2.bindVertexArray?.(prevVao);
 
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   private findClosestVesselAtPoint(point: mapboxgl.Point, lngLat: mapboxgl.LngLat): MaritimeVessel | null {
@@ -881,5 +881,7 @@ export class LiveMaritime3DLayer {
     this.wakeMaterial?.dispose();
     this.shipGeometry?.dispose();
     this.shipMaterial?.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
+    this.renderer = null;
   }
 }

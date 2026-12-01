@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import mapboxgl from 'mapbox-gl';
 import {
   CameraPreset,
@@ -61,7 +61,11 @@ import { WeatherPointCard } from './components/WeatherPointCard';
 import { WeatherLegendHud } from './components/WeatherLegendHud';
 import { PortAirportModal } from './components/PortAirportModal';
 import { RailStationCard } from './components/RailStationCard';
-import { SceneExplorerMode, SceneExplorerTarget } from './components/SceneExplorerMode';
+import type { SceneExplorerTarget } from './components/SceneExplorerMode';
+
+const LazySceneExplorerMode = lazy(() =>
+  import('./components/SceneExplorerMode').then((mod) => ({ default: mod.SceneExplorerMode }))
+);
 
 mapboxgl.accessToken = MAPBOX_ACCESS_TOKEN;
 
@@ -424,7 +428,15 @@ export const App: React.FC = () => {
     map.on('style.load', initAllModules);
     map.on('load', initAllModules);
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden && mapRef.current) {
+        mapRef.current.triggerRepaint();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       railwaysManagerRef.current?.destroy();
       airportsSeaportsManagerRef.current?.destroy();
       terminatorManagerRef.current?.destroy();
@@ -1076,10 +1088,20 @@ export const App: React.FC = () => {
         />
       </div>
 
-      <SceneExplorerMode
-        target={sceneExplorerTarget}
-        onClose={handleCloseSceneExplorer}
-      />
+      {sceneExplorerTarget && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[90] bg-[#040711]/95 flex items-center justify-center text-white text-xs font-mono tracking-wider uppercase">
+              Ładowanie sceny 3D...
+            </div>
+          }
+        >
+          <LazySceneExplorerMode
+            target={sceneExplorerTarget}
+            onClose={handleCloseSceneExplorer}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

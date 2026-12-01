@@ -1,6 +1,11 @@
 import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import { disposeThreeObjectTree } from '../utils/disposeThree';
+import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
 import { LANDMARKS_DATA } from '../config/landmarksData';
 import { CharacterAssetKey, loadBakedCharacterAsset } from '../utils/charactersGlbCache';
 import {
@@ -306,12 +311,7 @@ export class StreetTraffic3DLayer implements mapboxgl.CustomLayerInterface {
 
   public onAdd(map: mapboxgl.Map, gl: WebGLRenderingContext): void {
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: map.getCanvas(),
-      context: gl,
-      antialias: true,
-    });
-    this.renderer.autoClear = false;
+    this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
 
     const triggerExtraction = () => {
       if (!this.map) return;
@@ -1538,7 +1538,7 @@ export class StreetTraffic3DLayer implements mapboxgl.CustomLayerInterface {
     }
     this.renderer.render(this.scene, this.camera);
     gl2.bindVertexArray?.(prevVao);
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   public getActiveVehicleCount(): number {
@@ -1591,7 +1591,7 @@ export class StreetTraffic3DLayer implements mapboxgl.CustomLayerInterface {
     disposeThreeObjectTree(this.scene);
     this.vehicleTypeMeshes = [];
     this.pedestrianVariantMeshes = [];
-    this.renderer?.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
     this.renderer = null;
     try {
       if (this.map && this.map.getStyle() && this.map.getLayer(STREET_TRAFFIC_LAYER_ID)) {

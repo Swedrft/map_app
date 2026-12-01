@@ -1,6 +1,11 @@
 import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
+import {
   buildWeatherHeatmapTextureData,
   getLandMaskVersion,
   isOceanAt,
@@ -1018,12 +1023,7 @@ export class WeatherOcean3DLayer implements mapboxgl.CustomLayerInterface {
 
   public onAdd(map: mapboxgl.Map, gl: WebGLRenderingContext): void {
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: map.getCanvas(),
-      context: gl,
-      antialias: true,
-    });
-    this.renderer.autoClear = false;
+    this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
   }
 
   public render(
@@ -1102,7 +1102,7 @@ export class WeatherOcean3DLayer implements mapboxgl.CustomLayerInterface {
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
     gl2.bindVertexArray?.(prevVao);
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   private updateCurrentBadgeHorizon(): void {
@@ -1193,5 +1193,7 @@ export class WeatherOcean3DLayer implements mapboxgl.CustomLayerInterface {
     this.currentBadges.forEach((b) => b.marker.remove());
     this.probeMarker?.remove();
     this.weatherGridTexture.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
+    this.renderer = null;
   }
 }

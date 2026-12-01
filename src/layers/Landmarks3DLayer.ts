@@ -1,8 +1,13 @@
 import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadLocalGltf } from '../components/sceneExplorerAssets';
 import { disposeThreeObjectTree } from '../utils/disposeThree';
+import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
 import { CharacterAssetKey, loadBakedCharacterAsset } from '../utils/charactersGlbCache';
 import {
   LANDMARKS_DATA,
@@ -217,8 +222,6 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
   private map: mapboxgl.Map;
   private renderer: THREE.WebGLRenderer | null = null;
   private camera: THREE.Camera;
-  private gltfLoader: GLTFLoader;
-  private dracoLoader: DRACOLoader;
   private entries: LandmarkSceneEntry[] = [];
   private htmlMarkers: {
     marker: mapboxgl.Marker;
@@ -248,12 +251,6 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
     this.map = map;
     this.onLandmarkSelect = onLandmarkSelect;
     this.camera = new THREE.Camera();
-
-    // Standardowy GLTFLoader z DRACOLoader dla zewnętrznych, zoptymalizowanych modeli .glb
-    this.dracoLoader = new DRACOLoader();
-    this.dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
-    this.gltfLoader = new GLTFLoader();
-    this.gltfLoader.setDRACOLoader(this.dracoLoader);
   }
 
   public init(): void {
@@ -354,7 +351,7 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
     this.updateCapsuleHorizonVisibility();
   }
 
-  private loadGlbWithTimeout(url: string, timeoutMs: number): Promise<any> {
+  private loadGlbWithTimeout(url: string, timeoutMs: number): Promise<GLTF> {
     return new Promise((resolve, reject) => {
       let settled = false;
       const timerId = window.setTimeout(() => {
@@ -363,9 +360,8 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
         reject(new Error(`GLB load timeout (${timeoutMs} ms): ${url}`));
       }, timeoutMs);
 
-      this.gltfLoader.load(
-        encodeURI(url),
-        (gltf) => {
+      loadLocalGltf(url)
+        .then((gltf) => {
           if (settled) {
             disposeThreeObjectTree(gltf.scene);
             return;
@@ -373,15 +369,13 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
           settled = true;
           window.clearTimeout(timerId);
           resolve(gltf);
-        },
-        undefined,
-        (err) => {
+        })
+        .catch((err) => {
           if (settled) return;
           settled = true;
           window.clearTimeout(timerId);
           reject(err);
-        }
-      );
+        });
     });
   }
 
@@ -618,12 +612,7 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
 
   public onAdd(map: mapboxgl.Map, gl: WebGLRenderingContext): void {
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: map.getCanvas(),
-      context: gl,
-      antialias: true,
-    });
-    this.renderer.autoClear = false;
+    this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
   }
 
   private pedVariantCounts = new Int32Array(LANDMARK_PED_VARIANTS.length);
@@ -855,7 +844,7 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
     }
 
     gl2.bindVertexArray?.(prevVao);
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   public setVisible(visible: boolean): void {
@@ -908,9 +897,8 @@ export class Landmarks3DLayerManager implements mapboxgl.CustomLayerInterface {
     }
     this.entries = [];
 
-    this.renderer?.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
     this.renderer = null;
-    this.dracoLoader.dispose();
 
     try {
       if (this.map.getStyle() && this.map.getLayer(LANDMARKS_3D_LAYER_ID)) {

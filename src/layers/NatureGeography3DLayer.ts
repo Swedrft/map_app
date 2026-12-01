@@ -2,6 +2,11 @@ import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import { disposeThreeObjectTree } from '../utils/disposeThree';
 import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
+import {
   ALL_NATURE_GEOGRAPHY_DATA,
   AQUATIC_PARKS_DATA,
   LAKES_AND_PONDS_DATA,
@@ -1466,12 +1471,7 @@ export class NatureGeography3DLayerManager implements mapboxgl.CustomLayerInterf
 
   public onAdd(map: mapboxgl.Map, gl: WebGLRenderingContext): void {
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: map.getCanvas(),
-      context: gl,
-      antialias: true,
-    });
-    this.renderer.autoClear = false;
+    this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
   }
 
   private disposeGlbParkFlora(entry: NatureSceneEntry): void {
@@ -1688,7 +1688,7 @@ export class NatureGeography3DLayerManager implements mapboxgl.CustomLayerInterf
     }
 
     gl2.bindVertexArray?.(prevVao);
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   private syncTerrainByZoom(): void {
@@ -1818,7 +1818,7 @@ export class NatureGeography3DLayerManager implements mapboxgl.CustomLayerInterf
       disposeThreeObjectTree(entry.group);
     }
     this.entries = [];
-    this.renderer?.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
     this.renderer = null;
 
     try {

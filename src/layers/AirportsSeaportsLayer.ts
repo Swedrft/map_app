@@ -1,6 +1,11 @@
 import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
+import {
   AirportRunwaySpec,
   WORLD_AIRPORTS_CATALOG,
   WORLD_SEAPORTS_CATALOG,
@@ -687,12 +692,7 @@ export class AirportsSeaportsLayerManager implements mapboxgl.CustomLayerInterfa
 
   public onAdd(map: mapboxgl.Map, gl: WebGLRenderingContext): void {
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: map.getCanvas(),
-      context: gl,
-      antialias: true,
-    });
-    this.renderer.autoClear = false;
+    this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
   }
 
   public render(_gl: WebGLRenderingContext, matrix: number[]): void {
@@ -778,7 +778,7 @@ export class AirportsSeaportsLayerManager implements mapboxgl.CustomLayerInterfa
     _gl.clear(_gl.DEPTH_BUFFER_BIT);
     this.renderer.render(this.scene, this.camera);
     gl2.bindVertexArray?.(prevVao);
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   public setAirportsVisible(visible: boolean): void {
@@ -833,7 +833,7 @@ export class AirportsSeaportsLayerManager implements mapboxgl.CustomLayerInterfa
     this.seaportMarkers = [];
 
     disposeThreeObjectTree(this.scene);
-    this.renderer?.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
     this.renderer = null;
 
     try {

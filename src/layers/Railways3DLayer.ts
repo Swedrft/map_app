@@ -2,6 +2,11 @@ import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import { loadLocalGltf, polishGltfMaterials } from '../components/sceneExplorerAssets';
 import { disposeThreeObjectTree } from '../utils/disposeThree';
+import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+  requestSafeMapRepaint,
+} from '../utils/sharedMapboxRenderer';
 import { CharacterAssetKey, loadBakedCharacterAsset } from '../utils/charactersGlbCache';
 import {
   ActiveRailTrain,
@@ -11,8 +16,77 @@ import {
   WORLD_RAIL_STATIONS,
 } from '../config/railwaysData';
 import { updateUnifiedMarkerClustering, LodClusterableEntry } from '../utils/lodClustering';
+import { LANDMARKS_DATA } from '../config/landmarksData';
+import { LANDMARKS_3D_LAYER_ID } from './Landmarks3DLayer';
+import { BUILDINGS_3D_LAYER_ID } from './GoldenRoadsLayer';
 
 export const RAILWAYS_3D_LAYER_ID = 'terravision-railways-3d-layer';
+
+/**
+ * Strefy wyłączenia wokół makiet 3D zabytków (.glb), aby tory 3D ani pociągi
+ * nigdy nie przenikały przez Koloseum, Luwr, Wieżę Eiffla, Notre-Dame itd.
+ */
+const LANDMARK_RAIL_EXCLUSIONS: { lng: number; lat: number; radiusDeg: number }[] = LANDMARKS_DATA
+  .filter((l) => Boolean(l.glbUrl))
+  .map((l) => ({
+    lng: l.lng,
+    lat: l.lat,
+    radiusDeg: l.id === 'louvre-museum' ? 0.0022 : 0.00145,
+  }));
+
+function isInsideLandmarkFootprint(lng: number, lat: number): boolean {
+  for (let i = 0; i < LANDMARK_RAIL_EXCLUSIONS.length; i++) {
+    const ex = LANDMARK_RAIL_EXCLUSIONS[i];
+    const dLng = lng - ex.lng;
+    const dLat = lat - ex.lat;
+    if (Math.abs(dLng) <= ex.radiusDeg && Math.abs(dLat) <= ex.radiusDeg) {
+      if (dLng * dLng + dLat * dLat <= ex.radiusDeg * ex.radiusDeg) return true;
+    }
+  }
+  return false;
+}
+
+const EXCLUDED_URBAN_RAIL_TYPES = new Set([
+  'subway',
+  'tram',
+  'light_rail',
+  'funicular',
+  'monorail',
+  'miniature',
+  'narrow_gauge',
+  'preserved',
+  'disused',
+  'abandoned',
+]);
+
+/** Filtr Mapbox ograniczający kolej wyłącznie do naziemnych głównych linii kolejowych (ZERO tuneli metra i ZERO tramwajów na ulicach!) */
+const SURFACE_HEAVY_RAIL_FILTER: mapboxgl.FilterSpecification = [
+  'all',
+  ['==', ['get', 'class'], 'major_rail'],
+  ['!=', ['get', 'structure'], 'tunnel'],
+  [
+    '!',
+    [
+      'in',
+      ['get', 'type'],
+      [
+        'literal',
+        [
+          'subway',
+          'tram',
+          'light_rail',
+          'funicular',
+          'monorail',
+          'miniature',
+          'narrow_gauge',
+          'preserved',
+          'disused',
+          'abandoned',
+        ],
+      ],
+    ],
+  ],
+];
 
 const RAIL_CORRIDORS_SOURCE_ID = 'terravision-rail-corridors-source';
 const RAIL_CORRIDORS_GLOW_LAYER_ID = 'terravision-rail-corridors-glow';
@@ -454,7 +528,11 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
     this.createStationMarkers();
 
     if (!this.map.getLayer(RAILWAYS_3D_LAYER_ID)) {
-      this.map.addLayer(this);
+      // Umieść warstwę 3D kolei PRZED Landmarks3DLayer, aby makiety zabytków 3D zawsze przesłaniały tory za nimi!
+      const beforeLandmarkId = this.map.getLayer(LANDMARKS_3D_LAYER_ID)
+        ? LANDMARKS_3D_LAYER_ID
+        : undefined;
+      this.map.addLayer(this, beforeLandmarkId);
     }
 
     this.onMoveHandler = () => this.updateStationMarkerVisibility();
@@ -502,8 +580,20 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
         break;
       }
     }
+    // Wstawiaj linie kolejowe PONIŻEJ dróg (terravision-golden-roads-*), budynków 3D oraz makiet zabytków!
+    let railBeforeId = firstSymbolId;
+    for (const l of styleLayers) {
+      if (
+        l.id.startsWith('terravision-golden-roads') ||
+        l.id === BUILDINGS_3D_LAYER_ID ||
+        l.id === LANDMARKS_3D_LAYER_ID
+      ) {
+        railBeforeId = l.id;
+        break;
+      }
+    }
 
-    // A) Rzeczywiste linie kolejowe z bazy wektorowej Mapbox (major_rail / minor_rail) przy zbliżeniu zoom >= 9.5
+    // A) Rzeczywiste NAZIEMNE główne linie kolejowe z Mapbox (wykluczone tunele metra i tramwaje na ulicach!)
     if (!this.map.getLayer(MAPBOX_NATIVE_RAIL_CORE_ID)) {
       this.map.addLayer(
         {
@@ -512,15 +602,15 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
           source: 'composite',
           'source-layer': 'road',
           minzoom: 9.5,
-          filter: ['in', ['get', 'class'], ['literal', ['major_rail', 'minor_rail']]],
+          filter: SURFACE_HEAVY_RAIL_FILTER,
           paint: {
             'line-color': '#22d3ee',
-            'line-width': ['interpolate', ['linear'], ['zoom'], 9.5, 1.4, 14, 3.2, 16.5, 5.2],
-            'line-opacity': 0.88,
-            'line-emissive-strength': 0.7,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 9.5, 1.3, 14, 2.8, 16.5, 4.2],
+            'line-opacity': ['interpolate', ['linear'], ['zoom'], 9.5, 0.85, 14.5, 0.72, 16, 0.45],
+            'line-emissive-strength': 0.65,
           },
         },
-        firstSymbolId
+        railBeforeId
       );
     }
 
@@ -531,20 +621,21 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
           type: 'line',
           source: 'composite',
           'source-layer': 'road',
-          minzoom: 12.5,
-          filter: ['in', ['get', 'class'], ['literal', ['major_rail', 'minor_rail']]],
+          minzoom: 12.2,
+          maxzoom: 14.8,
+          filter: SURFACE_HEAVY_RAIL_FILTER,
           paint: {
             'line-color': '#0f172a',
-            'line-width': ['interpolate', ['linear'], ['zoom'], 12.5, 2.2, 16.5, 6.2],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 12.2, 2.0, 14.5, 4.4],
             'line-dasharray': [0.5, 1.2],
-            'line-opacity': 0.9,
+            'line-opacity': ['interpolate', ['linear'], ['zoom'], 12.2, 0.85, 14.6, 0.0],
           },
         },
-        firstSymbolId
+        railBeforeId
       );
     }
 
-    // B) Globalne korytarze KDP / towarowe (widoczne także z widoku kontynentalnego i orbitalnego)
+    // B) Globalne korytarze KDP / towarowe — widoczne z orbity/kontynentu, płynnie wygaszane przed zbliżeniem na miasto (maxzoom: 12.4)
     const geojson: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
       type: 'FeatureCollection',
       features: WORLD_RAIL_CORRIDORS.map((c) => ({
@@ -575,15 +666,16 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
           id: RAIL_CORRIDORS_GLOW_LAYER_ID,
           type: 'line',
           source: RAIL_CORRIDORS_SOURCE_ID,
+          maxzoom: 12.5,
           paint: {
             'line-color': ['get', 'color'],
-            'line-width': ['interpolate', ['linear'], ['zoom'], 2, 3.0, 8, 5.5, 14, 9.0],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 2, 3.0, 8, 5.2, 12, 6.5],
             'line-blur': 3.5,
-            'line-opacity': 0.42,
+            'line-opacity': ['interpolate', ['linear'], ['zoom'], 2, 0.42, 10.5, 0.36, 12.2, 0.0],
             'line-emissive-strength': 0.85,
           },
         },
-        firstSymbolId
+        railBeforeId
       );
     }
 
@@ -593,14 +685,15 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
           id: RAIL_CORRIDORS_CORE_LAYER_ID,
           type: 'line',
           source: RAIL_CORRIDORS_SOURCE_ID,
+          maxzoom: 12.5,
           paint: {
             'line-color': ['get', 'color'],
-            'line-width': ['interpolate', ['linear'], ['zoom'], 2, 1.4, 8, 2.4, 15, 4.2],
-            'line-opacity': 0.95,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 2, 1.4, 8, 2.4, 12, 3.0],
+            'line-opacity': ['interpolate', ['linear'], ['zoom'], 2, 0.95, 10.5, 0.85, 12.2, 0.0],
             'line-emissive-strength': 0.95,
           },
         },
-        firstSymbolId
+        railBeforeId
       );
     }
 
@@ -611,14 +704,15 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
           type: 'line',
           source: RAIL_CORRIDORS_SOURCE_ID,
           minzoom: 6.5,
+          maxzoom: 12.5,
           paint: {
             'line-color': '#090d16',
-            'line-width': ['interpolate', ['linear'], ['zoom'], 6.5, 2.0, 14, 4.8],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 6.5, 2.0, 12, 3.8],
             'line-dasharray': [0.45, 1.15],
-            'line-opacity': 0.82,
+            'line-opacity': ['interpolate', ['linear'], ['zoom'], 6.5, 0.82, 10.5, 0.7, 12.2, 0.0],
           },
         },
-        firstSymbolId
+        railBeforeId
       );
     }
   }
@@ -721,12 +815,7 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
 
   public onAdd(map: mapboxgl.Map, gl: WebGLRenderingContext): void {
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: map.getCanvas(),
-      context: gl,
-      antialias: true,
-    });
-    this.renderer.autoClear = false;
+    this.renderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
   }
 
   private ensureTrackAssetLoaded(): void {
@@ -1066,13 +1155,32 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
     const rawChains: { x: number; y: number; z: number }[][] = [];
     const seenEdgeKeys = new Set<string>();
 
-    // 1. Pobierz rzeczywiste linie kolejowe z wektorowej warstwy Mapbox w kadrze
+    // 1. Pobierz wyłącznie rzeczywiste NAZIEMNE linie kolejowe z Mapbox (bez tuneli metra, bez tramwajów i bez stref makiet 3D!)
+    const pushCleanChain = (chain: { x: number; y: number; z: number }[]) => {
+      if (chain.length < 2) return;
+      const pA = chain[0];
+      const pM = chain[Math.floor(chain.length / 2)];
+      const pB = chain[chain.length - 1];
+      const k1 = `${Math.round(pA.x / 2)},${Math.round(pA.z / 2)}|${Math.round(pM.x / 2)},${Math.round(pM.z / 2)}|${Math.round(pB.x / 2)},${Math.round(pB.z / 2)}`;
+      const k2 = `${Math.round(pB.x / 2)},${Math.round(pB.z / 2)}|${Math.round(pM.x / 2)},${Math.round(pM.z / 2)}|${Math.round(pA.x / 2)},${Math.round(pA.z / 2)}`;
+      if (!seenEdgeKeys.has(k1) && !seenEdgeKeys.has(k2)) {
+        seenEdgeKeys.add(k1);
+        rawChains.push(chain);
+      }
+    };
+
     try {
       const railFeatures = this.map.queryRenderedFeatures({
         layers: [MAPBOX_NATIVE_RAIL_CORE_ID],
       });
 
       for (let f = 0; f < railFeatures.length; f++) {
+        const props = railFeatures[f].properties as Record<string, unknown> | undefined;
+        const structure = String(props?.structure ?? '');
+        const railType = String(props?.type ?? '').toLowerCase();
+        // Odrzuć tunele podziemne (metro pod Koloseum/Luwr!) oraz tramwaje miejskie jadące po ulicach!
+        if (structure === 'tunnel' || EXCLUDED_URBAN_RAIL_TYPES.has(railType)) continue;
+
         const geom = railFeatures[f].geometry;
         const lines: number[][][] =
           geom.type === 'LineString'
@@ -1084,9 +1192,17 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
         for (let l = 0; l < lines.length; l++) {
           const coords = lines[l];
           if (coords.length < 2) continue;
-          const chain: { x: number; y: number; z: number }[] = [];
+          let chain: { x: number; y: number; z: number }[] = [];
           for (let i = 0; i < coords.length; i++) {
-            const pt = toLocalPt(coords[i][0], coords[i][1]);
+            const lng = coords[i][0];
+            const lat = coords[i][1];
+            // Przerwij łańcuch torów, jeśli punkt wpada w strefę makiety 3D zabytku (np. Koloseum, Luwr, Notre-Dame)!
+            if (isInsideLandmarkFootprint(lng, lat)) {
+              pushCleanChain(chain);
+              chain = [];
+              continue;
+            }
+            const pt = toLocalPt(lng, lat);
             if (Math.abs(pt.x) <= halfSpanMeters * 1.35 && Math.abs(pt.z) <= halfSpanMeters * 1.35) {
               if (
                 chain.length === 0 ||
@@ -1096,25 +1212,15 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
               }
             }
           }
-          if (chain.length >= 2) {
-            const pA = chain[0];
-            const pM = chain[Math.floor(chain.length / 2)];
-            const pB = chain[chain.length - 1];
-            const k1 = `${Math.round(pA.x / 2)},${Math.round(pA.z / 2)}|${Math.round(pM.x / 2)},${Math.round(pM.z / 2)}|${Math.round(pB.x / 2)},${Math.round(pB.z / 2)}`;
-            const k2 = `${Math.round(pB.x / 2)},${Math.round(pB.z / 2)}|${Math.round(pM.x / 2)},${Math.round(pM.z / 2)}|${Math.round(pA.x / 2)},${Math.round(pA.z / 2)}`;
-            if (!seenEdgeKeys.has(k1) && !seenEdgeKeys.has(k2)) {
-              seenEdgeKeys.add(k1);
-              rawChains.push(chain);
-            }
-          }
+          pushCleanChain(chain);
         }
       }
     } catch {
       // Kafelki wektorowe mogą się jeszcze doczytywać
     }
 
-    // 2. Fallback: jeśli brak linii Mapbox, użyj odcinka globalnego korytarza kolejowego w pobliżu
-    if (rawChains.length === 0) {
+    // 2. Fallback (tylko poza strefami zabytków 3D): jeśli brak linii Mapbox w pobliżu korytarza kolejowego
+    if (rawChains.length === 0 && !isInsideLandmarkFootprint(centerLng, centerLat)) {
       for (const c of this.compiledCorridors) {
         const pts = c.def.waypoints;
         for (let i = 0; i < pts.length - 1; i++) {
@@ -1448,7 +1554,7 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
     }
 
     gl2.bindVertexArray?.(prevVao);
-    this.map.triggerRepaint();
+    requestSafeMapRepaint(this.map);
   }
 
   public destroy(): void {
@@ -1481,7 +1587,7 @@ export class Railways3DLayerManager implements mapboxgl.CustomLayerInterface {
     for (const st of this.stations) disposeThreeObjectTree(st.group);
     this.trains = [];
     this.stations = [];
-    this.renderer?.dispose();
+    releaseSharedMapboxRenderer(this.renderer);
     this.renderer = null;
 
     try {

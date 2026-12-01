@@ -1,6 +1,10 @@
 import mapboxgl from 'mapbox-gl';
 import * as THREE from 'three';
 import SunCalc from 'suncalc';
+import {
+  acquireSharedMapboxRenderer,
+  releaseSharedMapboxRenderer,
+} from '../utils/sharedMapboxRenderer';
 import { WORLD_CITIES_DATA } from '../config/citiesData';
 
 const SATELLITE_SOURCE_ID = 'terravision-world-satellite-source';
@@ -848,12 +852,7 @@ export class DayNightTerminatorManager {
         type: 'custom',
         renderingMode: '3d',
         onAdd: (map, gl) => {
-          this.shaderRenderer = new THREE.WebGLRenderer({
-            canvas: map.getCanvas(),
-            context: gl,
-            antialias: true,
-          });
-          this.shaderRenderer.autoClear = false;
+          this.shaderRenderer = acquireSharedMapboxRenderer(map.getCanvas(), gl);
         },
         render: (
           gl: WebGLRenderingContext,
@@ -934,7 +933,7 @@ export class DayNightTerminatorManager {
           this.sphereGeometry = null;
           this.terminatorMaterial?.dispose();
           this.terminatorMaterial = null;
-          this.shaderRenderer?.dispose();
+          releaseSharedMapboxRenderer(this.shaderRenderer);
           this.shaderRenderer = null;
         },
       };
@@ -1061,7 +1060,7 @@ export class DayNightTerminatorManager {
     this.sphereGeometry = null;
     this.terminatorMaterial?.dispose();
     this.terminatorMaterial = null;
-    this.shaderRenderer?.dispose();
+    releaseSharedMapboxRenderer(this.shaderRenderer);
     this.shaderRenderer = null;
 
     try {
